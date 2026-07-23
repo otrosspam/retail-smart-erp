@@ -2,11 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { payhereTransactions } from '@/lib/db/schema'
 import { eq } from 'drizzle-orm'
+import { getPublicOrigin } from '@/lib/public-origin'
 
 // GET /api/payhere/return - Return URL after PayHere checkout
 export async function GET(request: NextRequest) {
   const orderId = request.nextUrl.searchParams.get('order_id')
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+  const baseUrl = getPublicOrigin(
+    request,
+    process.env.NEXT_PUBLIC_APP_URL,
+    'NEXT_PUBLIC_APP_URL'
+  )
 
   if (!orderId) {
     return NextResponse.redirect(`${baseUrl}/account?error=missing_order`)

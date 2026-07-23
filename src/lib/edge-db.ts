@@ -8,7 +8,7 @@ export class EdgeDB {
     this.cache = new TenantCache()
   }
   
-  async getTenantBySlug(slug: string): Promise<{id: string, slug: string} | null> {
+  async getTenantBySlug(slug: string, requestOrigin: string): Promise<{id: string, slug: string} | null> {
     // 1. Check in-memory cache (works per-instance)
     const cached = this.cache.get(slug)
     if (cached) return cached
@@ -16,7 +16,7 @@ export class EdgeDB {
     // 2. For production: Use API route to query database
     // This avoids direct DB connection in Edge Runtime
     try {
-      const baseUrl = process.env.NEXTAUTH_URL_INTERNAL || 'http://localhost:3000'
+      const baseUrl = (process.env.NEXTAUTH_URL_INTERNAL || requestOrigin).replace(/\/$/, '')
       const response = await fetch(
         `${baseUrl}/api/lookup-tenant?slug=${encodeURIComponent(slug)}`,
         {

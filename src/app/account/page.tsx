@@ -400,13 +400,11 @@ function CompanyCard({
             if (opening) return
             setOpening(true)
 
-            const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN
-            const isDev = baseDomain === 'localhost'
-            const protocol = isDev ? 'http' : 'https'
-            const port = isDev ? ':3000' : ''
+            const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN || 'localhost'
+            const isProduction = baseDomain !== 'localhost'
             const path = company.setupCompletedAt ? '/dashboard' : '/setup'
-            const fallbackUrl = baseDomain
-              ? `${protocol}://${company.slug}.${baseDomain}${port}${path}`
+            const fallbackUrl = isProduction
+              ? `https://${company.slug}.${baseDomain}${path}`
               : `/c/${company.slug}${path}`
 
             // Open blank tab immediately to avoid popup blocker
@@ -422,8 +420,8 @@ function CompanyCard({
 
               if (res.ok) {
                 const { transferToken } = await res.json()
-                const transferUrl = baseDomain
-                  ? `${protocol}://${company.slug}.${baseDomain}${port}/login?transfer=${transferToken}`
+                const transferUrl = isProduction
+                  ? `https://${company.slug}.${baseDomain}/login?transfer=${transferToken}`
                   : `/c/${company.slug}/login?transfer=${transferToken}`
 
                 if (newTab) {

@@ -7,6 +7,7 @@ import { generateOrderId, generateCheckoutParams, isPayhereConfigured } from '@/
 import { logError } from '@/lib/ai/error-logger'
 import { validateBody } from '@/lib/validation/helpers'
 import { payhereCheckoutSchema } from '@/lib/validation/schemas/public'
+import { getPublicOrigin } from '@/lib/public-origin'
 
 // POST /api/payhere/checkout - Generate PayHere checkout params
 export async function POST(request: NextRequest) {
@@ -102,7 +103,11 @@ export async function POST(request: NextRequest) {
 
     const periodMonths = billingCycle === 'yearly' ? 12 : 1
     const orderId = generateOrderId()
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'
+    const baseUrl = getPublicOrigin(
+      request,
+      process.env.NEXT_PUBLIC_APP_URL,
+      'NEXT_PUBLIC_APP_URL'
+    )
 
     const isUpgrade = !!newTierId && !!subscriptionId
     const description = isUpgrade
