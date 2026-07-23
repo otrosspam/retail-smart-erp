@@ -101,8 +101,8 @@ export default function SitesPage() {
       const { transferToken, slug } = await res.json()
 
       // Navigate to company subdomain with transfer token
-      const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN || 'retailsmarterp.com'
-      const isProduction = window.location.hostname.includes(baseDomain)
+      const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN || 'localhost'
+      const isProduction = baseDomain !== 'localhost'
 
       if (isProduction) {
         // Production: redirect to subdomain

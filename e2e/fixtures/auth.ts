@@ -1,65 +1,91 @@
-import { test as base, expect, type Page, type BrowserContext } from '@playwright/test'
+import dotenv from 'dotenv'
+import {
+  test as base,
+  expect,
+  type Page,
+  type BrowserContext,
+} from '@playwright/test'
 
-// Test credentials - must match existing database records
+dotenv.config({ path: '.env.local' })
+
+function requireE2EVariable(name: string): string {
+  const value = process.env[name]?.trim()
+
+  if (!value) {
+    throw new Error(`${name} is required to run the E2E tests`)
+  }
+
+  return value
+}
+
 export const TEST_TENANT = {
-  slug: 'gajanayaka',
-  name: 'Gajanayaka',
-  businessType: 'auto_service',
+  slug: process.env.E2E_TENANT_SLUG || 'test-company',
+  name: process.env.E2E_TENANT_NAME || 'Test Company',
+  businessType: process.env.E2E_BUSINESS_TYPE || 'retail',
 }
 
 export const TEST_USER = {
-  email: 'ravindu2012@hotmail.com',
-  password: 'Gaje@7616',
+  email: requireE2EVariable('E2E_USER_EMAIL'),
+  password: requireE2EVariable('E2E_USER_PASSWORD'),
 }
 
 export const TEST_USER_2 = {
-  email: 'ravindu@test.com',
-  password: 'TestPass123!',
+  email: process.env.E2E_USER_2_EMAIL || 'second-test@example.invalid',
+  password:
+    process.env.E2E_USER_2_PASSWORD || 'local-test-user-not-configured',
 }
 
-// Extend base test with authenticated page fixture
 export const test = base.extend<{
   authenticatedPage: Page
   authenticatedContext: BrowserContext
 }>({
-  authenticatedPage: async ({ browser }, use) => {
+  authenticatedPage: async ({ browser }, promovide) => {
     const context = await browser.newContext()
     const page = await context.newPage()
+
     await loginAsTestUser(page)
-    await use(page)
+    await promovide(page)
     await context.close()
   },
-  authenticatedContext: async ({ browser }, use) => {
+
+  authenticatedContext: async ({ browser }, promovide) => {
     const context = await browser.newContext()
     const page = await context.newPage()
+
     await loginAsTestUser(page)
     await page.close()
-    await use(context)
-    // Context stays authenticated for subsequent pages
+    await promovide(context)
     await context.close()
   },
 })
 
 export { expect }
 
-export async function loginAsTestUser(page: Page, user = TEST_USER) {
+export async function loginAsTestUser(
+  page: Page,
+  user = TEST_USER,
+): Promise<void> {
   await page.goto(`/c/${TEST_TENANT.slug}/login`)
 
-  // Wait for login form to be ready
-  await page.waitForSelector('input[type="email"]', { timeout: 15_000 })
+  await page.waitForSelector('input[type="email"]', {
+    timeout: 15_000,
+  })
 
   await page.fill('input[type="email"]', user.email)
   await page.fill('input[type="password"]', user.password)
   await page.click('button[type="submit"]')
 
-  // Wait for redirect to dashboard
-  await page.waitForURL(`**/c/${TEST_TENANT.slug}/dashboard`, { timeout: 30_000 })
+  await page.waitForURL(`**/c/${TEST_TENANT.slug}/dashboard`, {
+    timeout: 30_000,
+  })
 }
 
-export async function loginViaApi(page: Page, user = TEST_USER): Promise<void> {
-  // Use NextAuth CSRF flow for faster login
-  const csrfRes = await page.request.get('/api/auth/csrf')
-  const { csrfToken } = await csrfRes.json()
+export async function loginViaApi(
+  page: Page,
+  user = TEST_USER,
+): Promise<void> {
+  const csrfResponse = await page.request.get('/api/auth/csrf')
+  const { csrfToken } = await csrfResponse.json()
 
   await page.request.post('/api/auth/callback/credentials', {
     form: {
@@ -71,9 +97,10 @@ export async function loginViaApi(page: Page, user = TEST_USER): Promise<void> {
     },
   })
 
-  // Navigate to trigger cookie-based session
   await page.goto(`/c/${TEST_TENANT.slug}/dashboard`)
-  await page.waitForURL(`**/c/${TEST_TENANT.slug}/dashboard`, { timeout: 30_000 })
+  await page.waitForURL(`**/c/${TEST_TENANT.slug}/dashboard`, {
+    timeout: 30_000,
+  })
 }
 
 export function tenantUrl(path: string): string {

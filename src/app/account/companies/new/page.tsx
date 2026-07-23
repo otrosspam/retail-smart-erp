@@ -375,8 +375,9 @@ function NewCompanyForm() {
       // session and seamlessly transfer the user into the company dashboard.
       // The layout then redirects to setup if setup isn't completed yet.
       if (data.slug) {
-        const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN
-        window.location.href = baseDomain
+        const baseDomain = process.env.NEXT_PUBLIC_BASE_DOMAIN || 'localhost'
+        const isProduction = baseDomain !== 'localhost'
+        window.location.href = isProduction
           ? `https://${data.slug}.${baseDomain}/login`
           : `/c/${data.slug}/login`
       } else {

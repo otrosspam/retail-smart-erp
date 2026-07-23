@@ -7,6 +7,7 @@ import { sendSystemEmail } from '@/lib/email/system-email'
 import { logError } from '@/lib/ai/error-logger'
 import { validateBody } from '@/lib/validation/helpers'
 import { staffForgotPasswordSchema } from '@/lib/validation/schemas/auth'
+import { getPublicOrigin } from '@/lib/public-origin'
 
 // Rate limiting: max 3 requests per email per hour (in-memory)
 const forgotAttempts = new Map<string, { count: number; resetAt: number }>()
@@ -99,7 +100,11 @@ export async function POST(request: NextRequest) {
       .sign(new TextEncoder().encode(secret))
 
     // Build the reset URL (company-scoped)
-    const appUrl = process.env.NEXTAUTH_URL || 'http://localhost:3000'
+    const appUrl = getPublicOrigin(
+      request,
+      process.env.NEXTAUTH_URL,
+      'NEXTAUTH_URL'
+    )
     const resetUrl = `${appUrl}/c/${tenantSlug}/forgot-password?token=${token}`
 
     // Send password reset email

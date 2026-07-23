@@ -20,11 +20,29 @@ const RESERVED_SUBDOMAINS = new Set([
   'dashboard', 'account', 'login', 'register', 'billing'
 ])
 
+function getHostname(host: string): string {
+  return host.split(':')[0].toLowerCase()
+}
+
+function getPort(host: string): string | null {
+  return host.match(/:(\d+)$/)?.[1] || null
+}
+
+function getLocalTenantResponse(pathname: string): NextResponse | null {
+  const slugMatch = pathname.match(/^\/c\/([^/]+)/)
+  if (!slugMatch) return null
+
+  const response = NextResponse.next()
+  response.headers.set('x-pathname', pathname)
+  response.headers.set('x-tenant-slug', slugMatch[1])
+  return response
+}
+
 /** Check if an origin URL belongs to one of our subdomains */
 function isOurOrigin(origin: string): boolean {
   try {
-    const host = new URL(origin).hostname.split(':')[0].toLowerCase()
-    const base = BASE_DOMAIN.split(':')[0].toLowerCase()
+    const host = getHostname(new URL(origin).hostname)
+    const base = getHostname(BASE_DOMAIN)
     return host === base || host.endsWith(`.${base}`)
   } catch {
     return false
@@ -61,7 +79,7 @@ export async function middleware(request: NextRequest) {
   // could otherwise manipulate subdomain routing.
   const allowedHostsEnv = process.env.ALLOWED_HOSTS
   const isAllowedHost = (host: string): boolean => {
-    const clean = host.split(':')[0].toLowerCase()
+    const clean = getHostname(host)
 
     // Always allow localhost (development)
     if (clean === 'localhost' || clean === '127.0.0.1') return true
@@ -70,7 +88,7 @@ export async function middleware(request: NextRequest) {
     if (clean === 'retail-smart-pos-web-production.up.railway.app' || clean.endsWith('.up.railway.app')) return true
 
     // Allow the base domain and any subdomain of it
-    const base = BASE_DOMAIN.toLowerCase()
+    const base = getHostname(BASE_DOMAIN)
     if (clean === base || clean.endsWith(`.${base}`)) return true
 
     // Allow explicitly listed hosts from ALLOWED_HOSTS env var
@@ -87,7 +105,7 @@ export async function middleware(request: NextRequest) {
   const originalHost = isAllowedHost(candidateHost) ? candidateHost : hostname
 
   // Normalize hostname by removing port for consistent comparisons
-  const normalizedHostname = originalHost.split(':')[0].toLowerCase()
+  const normalizedHostname = getHostname(originalHost)
   
   // Debug logging (only when DEBUG_MIDDLEWARE env var is set)
   if (process.env.DEBUG_MIDDLEWARE) {
@@ -134,12 +152,13 @@ export async function middleware(request: NextRequest) {
 
   // ==================== SUBDOMAIN ROUTING ====================
   // Use BASE_DOMAIN env var directly (don't rely solely on NODE_ENV)
-  const isRealDomain = BASE_DOMAIN && BASE_DOMAIN !== 'localhost'
-  const baseDomain = (isRealDomain ? BASE_DOMAIN : 'localhost').toLowerCase()
+  const configuredBaseDomain = getHostname(BASE_DOMAIN)
+  const isRealDomain = configuredBaseDomain !== 'localhost'
+  const baseDomain = isRealDomain ? configuredBaseDomain : 'localhost'
 
   // Extract subdomain from hostname
   const extractSubdomain = (host: string): string | null => {
-    const cleanHost = host.split(':')[0].toLowerCase() // Remove port and normalize case
+    const cleanHost = getHostname(host)
 
     // Check if it's our domain
     if (cleanHost === baseDomain) return null // Root domain
@@ -156,24 +175,29 @@ export async function middleware(request: NextRequest) {
 
   // Determine protocol for redirects (https for real domains, http locally)
   const protocol = isRealDomain ? 'https' : 'http'
+  const currentPort = isRealDomain ? null : getPort(originalHost)
+  const getOrigin = (domain: string): string => {
+    const port = currentPort ? `:${currentPort}` : ''
+    return `${protocol}://${getHostname(domain)}${port}`
+  }
 
   // ==================== ROUTING LOGIC ====================
 
   // 1. LANDING DOMAIN (Landing Page Only)
-  const isLandingDomain = normalizedHostname === LANDING_DOMAIN.toLowerCase()
-  const isBaseDomain = normalizedHostname === BASE_DOMAIN.toLowerCase()
+  const isLandingDomain = normalizedHostname === getHostname(LANDING_DOMAIN)
+  const isBaseDomain = normalizedHostname === configuredBaseDomain
   
   if (isLandingDomain || (isRealDomain && isBaseDomain)) {
     // In production, redirect root domain to landing domain
     if (isRealDomain && isBaseDomain) {
-      return NextResponse.redirect(`${protocol}://${LANDING_DOMAIN}${pathname}`)
+      return NextResponse.redirect(`${getOrigin(LANDING_DOMAIN)}${pathname}`)
     }
 
     // Block access to app/tenant routes
     const blockedPaths = ['/c/', '/account', '/login', '/register', '/dashboard', '/pos']
     if (blockedPaths.some(blocked => pathname.startsWith(blocked))) {
       // Redirect to app domain for these paths
-      const redirect = NextResponse.redirect(`${protocol}://${APP_DOMAIN}${pathname}`)
+      const redirect = NextResponse.redirect(`${getOrigin(APP_DOMAIN)}${pathname}`)
       // Add CORS headers so RSC/prefetch cross-subdomain redirects succeed
       if (requestOrigin && isOurOrigin(requestOrigin)) {
         addSubdomainCors(redirect, requestOrigin)
@@ -190,16 +214,22 @@ export async function middleware(request: NextRequest) {
   }
 
   // 2. APP DOMAIN (Account Management)
-  if (normalizedHostname === APP_DOMAIN.toLowerCase()) {
+  if (normalizedHostname === getHostname(APP_DOMAIN)) {
+    // Local development keeps tenant routes path-based on the current origin.
+    if (!isRealDomain && pathname.startsWith('/c/')) {
+      return getLocalTenantResponse(pathname) || NextResponse.next()
+    }
+
     // Root path: redirect to account dashboard (account layout handles auth → /login if needed)
     if (pathname === '/') {
-      return NextResponse.redirect(`${protocol}://${APP_DOMAIN}/account`)
+      return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}/account`)
     }
 
     // Allowed paths for app domain
     const allowedPaths = [
       '/account', '/login', '/register', '/reset-password', '/forgot-password',
-      '/verify-email', '/setup', '/billing', '/plans', '/team', '/settings'
+      '/verify-email', '/setup', '/billing', '/plans', '/team', '/settings',
+      '/sys-control'
     ]
 
     const isAllowed = allowedPaths.some(allowed =>
@@ -216,13 +246,13 @@ export async function middleware(request: NextRequest) {
           const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
           if (slugRegex.test(slug)) {
             // Redirect to tenant subdomain
-            return NextResponse.redirect(`${protocol}://${slug}.${BASE_DOMAIN}${pathname.replace(`/c/${slug}`, '') || '/'}`)
+            return NextResponse.redirect(`${getOrigin(`${slug}.${baseDomain}`)}${pathname.replace(`/c/${slug}`, '') || '/'}`)
           }
         }
       }
 
       // Redirect to landing page for unknown paths
-      const landingRedirect = NextResponse.redirect(`${protocol}://${LANDING_DOMAIN}${pathname}`)
+      const landingRedirect = NextResponse.redirect(`${getOrigin(LANDING_DOMAIN)}${pathname}`)
       if (requestOrigin && isOurOrigin(requestOrigin)) {
         addSubdomainCors(landingRedirect, requestOrigin)
       }
@@ -242,17 +272,17 @@ export async function middleware(request: NextRequest) {
     // Paths that should only live on the app domain (not on tenant subdomains)
     const appOnlyPaths = ['/register', '/account']
     if (appOnlyPaths.some(p => pathname === p || pathname.startsWith(`${p}/`))) {
-      return NextResponse.redirect(`${protocol}://${APP_DOMAIN}${pathname}`)
+      return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}${pathname}`)
     }
 
     // Validate subdomain format
     const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/ // lowercase, numbers, hyphens
     if (!slugRegex.test(subdomain)) {
-      return NextResponse.redirect(`${protocol}://${APP_DOMAIN}/error?code=invalid-subdomain`)
+      return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}/error?code=invalid-subdomain`)
     }
 
     try {
-      const tenant = await edgeDb.getTenantBySlug(subdomain)
+      const tenant = await edgeDb.getTenantBySlug(subdomain, getOrigin(APP_DOMAIN))
 
       if (tenant) {
         // Strip /c/slug prefix if already present (prevents double-nesting)
@@ -283,55 +313,39 @@ export async function middleware(request: NextRequest) {
         return response
       } else {
         // Tenant not found - redirect to signup
-        return NextResponse.redirect(`${protocol}://${APP_DOMAIN}/register?subdomain=${subdomain}`)
+        return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}/register?subdomain=${subdomain}`)
       }
     } catch (error) {
       // Database/network error - fail gracefully
       console.error('Tenant lookup failed:', error)
-      return NextResponse.redirect(`${protocol}://${APP_DOMAIN}/error?code=tenant-lookup-failed`)
+      return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}/error?code=tenant-lookup-failed`)
     }
   }
 
   // 4. RAILWAY URL / LOCALHOST (Development)
   const isRailwayUrl = normalizedHostname.includes('.railway.app')
-  const isLocalhost = normalizedHostname === 'localhost' || normalizedHostname.startsWith('localhost:')
+  const isLocalhost = normalizedHostname === 'localhost' || normalizedHostname === '127.0.0.1'
 
   if (isRailwayUrl) {
     // In production, redirect Railway URL to the main app domain
     if (isRealDomain) {
-      return NextResponse.redirect(`${protocol}://${APP_DOMAIN}${pathname}`, 301)
+      return NextResponse.redirect(`${getOrigin(APP_DOMAIN)}${pathname}`, 301)
     }
 
     // Dev: maintain backward compatibility for /c/[slug] routes
-    if (pathname.startsWith('/c/')) {
-      const slugMatch = pathname.match(/^\/c\/([^/]+)/)
-      if (slugMatch) {
-        const response = NextResponse.next()
-        response.headers.set('x-pathname', pathname)
-        response.headers.set('x-tenant-slug', slugMatch[1])
-        return response
-      }
-    }
+    if (pathname.startsWith('/c/')) return getLocalTenantResponse(pathname) || NextResponse.next()
 
     return NextResponse.next()
   }
 
   if (isLocalhost) {
-    if (pathname.startsWith('/c/')) {
-      const slugMatch = pathname.match(/^\/c\/([^/]+)/)
-      if (slugMatch) {
-        const response = NextResponse.next()
-        response.headers.set('x-pathname', pathname)
-        response.headers.set('x-tenant-slug', slugMatch[1])
-        return response
-      }
-    }
+    if (pathname.startsWith('/c/')) return getLocalTenantResponse(pathname) || NextResponse.next()
 
     return NextResponse.next()
   }
 
   // 5. UNKNOWN DOMAIN (Fallback)
-  return NextResponse.redirect(`${protocol}://${LANDING_DOMAIN}`)
+  return NextResponse.redirect(getOrigin(LANDING_DOMAIN))
 }
 
 export const config = {
