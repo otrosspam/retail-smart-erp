@@ -1,7 +1,7 @@
 // Custom Next.js server with WebSocket support
 // Must run before any other Next code so globalThis.AsyncLocalStorage is set
 import 'next/dist/server/node-environment'
-import 'dotenv/config'
+import dotenv from 'dotenv'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import type { Socket } from 'net'
 import next from 'next'
@@ -9,10 +9,14 @@ import { wsManager } from './src/lib/websocket/server'
 import type { EntityType } from './src/lib/websocket/events'
 import { logError } from './src/lib/ai/error-logger'
 
+dotenv.config({ path: '.env.local' })
+dotenv.config()
+
 // Validate and set default environment variables for Railway
 if (!process.env.NEXTAUTH_URL && process.env.RAILWAY_PUBLIC_URL) {
   process.env.NEXTAUTH_URL = process.env.RAILWAY_PUBLIC_URL
   console.log('[Server] Set NEXTAUTH_URL from RAILWAY_PUBLIC_URL:', process.env.NEXTAUTH_URL)
+
 }
 
 if (!process.env.NEXTAUTH_SECRET) {
@@ -45,7 +49,8 @@ process.on('unhandledRejection', (reason: unknown) => {
 const dev = process.env.NODE_ENV !== 'production'
 // Use 0.0.0.0 to listen on all interfaces (localhost + network)
 // Avoid using HOSTNAME env var on Windows as it resolves to computer name
-const hostname = '0.0.0.0'
+const hostname =
+  process.env.HOST || (dev ? '127.0.0.1' : '0.0.0.0')
 const port = parseInt(process.env.PORT || '3000', 10)
 
 const app = next({ dev, hostname, port })

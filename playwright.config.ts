@@ -1,4 +1,36 @@
 import { defineConfig, devices } from '@playwright/test'
+import dotenv from 'dotenv'
+
+dotenv.config({ path: '.env.local', quiet: true })
+dotenv.config({ quiet: true })
+
+function formatUrlHostname(hostname: string): string {
+  if (hostname === '0.0.0.0' || hostname === '::') return 'localhost'
+  if (hostname.includes(':') && !hostname.startsWith('[')) return `[${hostname}]`
+  return hostname
+}
+
+function parseBaseOrigin(value: string): string {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new Error('Unsupported protocol')
+    }
+    return url.origin
+  } catch {
+    throw new Error('PLAYWRIGHT_BASE_URL must be a valid absolute HTTP(S) URL')
+  }
+}
+
+const configuredHost = process.env.HOST?.trim() || 'localhost'
+const configuredPort = process.env.PORT?.trim() || '3000'
+const fallbackBaseUrl = `http://${formatUrlHostname(configuredHost)}:${configuredPort}`
+const baseURL = parseBaseOrigin(
+  process.env.PLAYWRIGHT_BASE_URL?.trim() || fallbackBaseUrl
+)
+const baseUrlObject = new URL(baseURL)
+const webServerPort = baseUrlObject.port || (baseUrlObject.protocol === 'https:' ? '443' : '80')
+const webServerHost = configuredHost
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -11,7 +43,7 @@ export default defineConfig({
     ['list'],
   ],
   use: {
-    baseURL: process.env.TEST_BASE_URL || 'http://localhost:3000',
+    baseURL,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -55,7 +87,11 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run dev',
-    url: 'http://localhost:3000',
+    url: baseURL,
+    env: {
+      HOST: webServerHost,
+      PORT: webServerPort,
+    },
     reuseExistingServer: true,
     timeout: 120_000,
   },
